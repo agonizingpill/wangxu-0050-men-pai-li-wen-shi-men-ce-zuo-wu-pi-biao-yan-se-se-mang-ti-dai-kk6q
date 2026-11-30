@@ -5,11 +5,12 @@ from core.errors import DomainError
 from domain import calibration_reads, designs, relieff
 
 
-def run(conn, code):
+def run(conn, code, variant="with_ink"):
     marker = designs.draft(conn, code)
-    result = relieff.screen(marker, calibration_reads.load(conn))
+    result = relieff.screen(marker, calibration_reads.load(conn), variant=variant)
     return conn.execute(
-        "INSERT INTO marker_screenings(marker,result) VALUES (%s,%s) RETURNING *", (code, Jsonb(result)),
+        "INSERT INTO marker_screenings(marker,result,variant) VALUES (%s,%s,%s) RETURNING *",
+        (code, Jsonb(result), variant),
     ).fetchone()
 
 

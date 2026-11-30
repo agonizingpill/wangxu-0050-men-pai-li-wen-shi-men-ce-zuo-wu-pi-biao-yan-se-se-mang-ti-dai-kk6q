@@ -20,3 +20,21 @@ docker compose down -v --remove-orphans
 6. 11:05 管理员核对旧牌取下，登记 `CLIP-NEW` 与 `WIT-014`，事务内旧牌退出，新牌唯一占槽。
 
 ReliefF 对四列分别按训练范围缩放，按查询样本的五个同类近邻与五个异类近邻的平均位差估计权重。候选只使用正权特征做五近邻参考表决，成功率至少 0.6 才进入实际试读签装。凭据关联原训练摘要和实际印片。同一槽位通过 PostgreSQL 行锁串行落位。印片枚举在迁移 010 和 `domain/designs.py`，读样条件和分组记在迁移 020 及 `domain/site_reads.py`。演示作物和读者数据均为合成。许可证见 LICENSE。
+
+## 相邻两槽互换批牌
+
+同一棚内相邻两槽的图形对调时，逐槽换会让两边一度共用同一图形，所以互换必须整体办理：两张新牌一起筛、一起试读、一起签装。位置为 `POST /swaps` 创建、`POST /swaps/{id}/reads` 记试读、`POST /swaps/{id}/sign` 签装、`GET /swaps/{id}` 取回执。相关结构在迁移 040 与 `domain/swaps.py`。
+
+```sh
+# 前提：两槽相邻（同棚、槽号差 1）且都已挂牌；两张新牌仍是 draft，且图形正好互换——
+# 第一槽的新牌取第二槽旧牌的图形，第二槽的新牌取第一槽旧牌的图形。新牌各自沿用本槽批号。
+TOKEN=$(curl -s -X POST :19629/auth/login -d '{"username":"operator","password":"operator-wangxu-demo"}' \
+  -H 'content-type: application/json' | python -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -s -X POST :19629/swaps -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"first_bay":"BAY-A01","second_bay":"BAY-A02","first_marker":"MARK-NA","second_marker":"MARK-NB"}'
+```
+
+`POST /swaps` 用同一批参考读样，对两张新牌各带墨色、去掉墨色各筛一遍，共四次都须达到原门槛 0.6，四次摘要一致（`domain/relieff.py` 的 `with_ink` / `without_ink` 变体）。试读凭据按「读者×辨色能力×光线」记录：`standard` 与 `reduced_colour` 两类读者在 `dim`、`bright` 两种光下遮色试读，每一步都要同一个读者一口气把两槽的批号与图形都报对，四种情形都覆盖才允许签装。缺哪一组会在 409 里点名。
+
+签装在一个事务内完成两槽对调：先锁两槽与四张牌，复核两张旧牌仍各自在原槽（若期间被单槽更换或位置已变，直接拒绝），再把两旧牌置 `retired`、两新牌置 `active`、两槽挂点与批号一并更新。回执按 `registration` 幂等：同一登记号重试（掉线拿回原回执）返回既有凭据，不重复签装；同一登记号指向别的互换则 409。`GET /swaps/{id}` 能查四次筛判明细（含各自 `training_sha256`）与成对试读凭据。
+
